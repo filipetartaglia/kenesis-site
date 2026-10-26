@@ -17,6 +17,13 @@ export function Header() {
   const [scrolled, setScrolled] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [active, setActive] = useState("Sobre");
+  const currentActive = isHome
+    ? active
+    : pathname.startsWith("/cartorio")
+    ? "Cartório Online"
+    : pathname.startsWith("/imoveis")
+    ? "Imóveis"
+    : null;
 
   // Slide-tab hover state
   const [hovered, setHovered] = useState<string | null>(null);
@@ -50,7 +57,7 @@ export function Header() {
 
   // Update sliding indicator position
   useEffect(() => {
-    const key = hovered ?? (isHome ? active : null);
+    const key = hovered ?? currentActive;
     if (!key) {
       setIndicator((p) => ({ ...p, opacity: 0 }));
       return;
@@ -66,16 +73,21 @@ export function Header() {
       width: rect.width,
       opacity: 1,
     });
-  }, [hovered, active, isHome]);
+  }, [hovered, currentActive]);
 
   const navItems = isHome
-    ? ["Imóveis", ...siteConfig.homeSections]
-    : ["Início", "Imóveis", "Contato"];
+    ? ["Imóveis", "Cartório Online", "Sobre", "Serviços", "Equipe", "Contato"]
+    : ["Início", "Imóveis", "Cartório Online", "Contato"];
 
   const solid = scrolled || !isHome;
 
+  const isItemActive = (item: string) => {
+    return currentActive === item;
+  };
+
   const getHref = (item: string) => {
     if (item === "Imóveis") return "/imoveis";
+    if (item === "Cartório Online") return "/cartorio";
     if (item === "Início") return "/";
     if (!isHome && item === "Contato") return "/#contato";
     return `#${item.toLowerCase()}`;
@@ -125,12 +137,12 @@ export function Header() {
                 onMouseEnter={() => setHovered(item)}
                 className={cn(
                   "relative z-10 rounded-full px-4 py-2 text-[13px] font-medium tracking-wide text-white transition-opacity",
-                  isHome && active === item ? "opacity-100" : "opacity-70 hover:opacity-100"
+                  isItemActive(item) ? "opacity-100" : "opacity-70 hover:opacity-100"
                 )}
               >
                 {item}
                 {/* Active underline */}
-                {isHome && active === item && (
+                {isItemActive(item) && (
                   <span className="absolute -bottom-1 left-1/2 h-[2px] w-3 -translate-x-1/2 rounded-full bg-kenesis-lime" />
                 )}
               </Link>

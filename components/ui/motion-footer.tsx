@@ -324,6 +324,13 @@ export function CinematicFooter() {
                 </MagneticButton>
                 <MagneticButton
                   as={Link}
+                  href="/cartorio"
+                  className="footer-glass-pill rounded-full px-6 py-3 text-xs font-medium text-white/65 hover:text-white md:text-sm"
+                >
+                  Cartório Online
+                </MagneticButton>
+                <MagneticButton
+                  as={Link}
                   href="/#serviços"
                   className="footer-glass-pill rounded-full px-6 py-3 text-xs font-medium text-white/65 hover:text-white md:text-sm"
                 >
