@@ -323,3 +323,172 @@ export const leads = pgTable(
     index("leads_ip_created_idx").on(t.ipHash, t.createdAt),
   ]
 );
+
+// ---------------------------------------------------------------- KENESIS IMPORT (STAGING)
+
+export const importDraftStatus = pgEnum("import_draft_status", [
+  "aguardando_processamento",
+  "processando",
+  "aguardando_revisao",
+  "com_pendencias",
+  "aprovado",
+  "rejeitado",
+  "importado",
+]);
+
+export const importFileStatus = pgEnum("import_file_status", [
+  "novo",
+  "processando",
+  "processado",
+  "ignorado",
+  "erro",
+]);
+
+export const importJobStatus = pgEnum("import_job_status", [
+  "aguardando",
+  "processando",
+  "concluido",
+  "erro",
+]);
+
+/** Conexão OAuth com o Google Drive */
+export const driveConnections = pgTable("drive_connections", {
+  id: primaryId(),
+  accountEmail: text("account_email").notNull(),
+  accessToken: text("access_token"),
+  refreshToken: text("refresh_token"),
+  tokenExpiresAt: timestamp("token_expires_at", { withTimezone: true }),
+  rootFolderId: text("root_folder_id").notNull().default("1RU0K7aDqa9TzPj88WuEdPrUG-RbodemI"),
+  isActive: boolean("is_active").notNull().default(true),
+  createdBy: uuid("created_by").references(() => users.id),
+  ...timestamps,
+});
+
+/** Execuções de sincronização/varredura */
+export const importJobs = pgTable("import_jobs", {
+  id: primaryId(),
+  folderId: text("folder_id").notNull(),
+  folderName: text("folder_name"),
+  status: importJobStatus("status").notNull().default("aguardando"),
+  totalFiles: smallint("total_files").notNull().default(0),
+  processedFiles: smallint("processed_files").notNull().default(0),
+  logs: text("logs"),
+  startedAt: timestamp("started_at", { withTimezone: true }),
+  finishedAt: timestamp("finished_at", { withTimezone: true }),
+  createdBy: uuid("created_by").references(() => users.id),
+  ...timestamps,
+});
+
+/** Arquivos descobertos no Google Drive */
+export const importFiles = pgTable(
+  "import_files",
+  {
+    id: primaryId(),
+    driveFileId: text("drive_file_id").notNull().unique(),
+    driveParentId: text("drive_parent_id"),
+    name: text("name").notNull(),
+    mimeType: text("mime_type").notNull(),
+    fileExtension: text("file_extension"),
+    sizeBytes: bigint("size_bytes", { mode: "number" }),
+    modifiedTime: timestamp("modified_time", { withTimezone: true }),
+    md5Checksum: text("md5_checksum"),
+    webViewLink: text("web_view_link"),
+    status: importFileStatus("status").notNull().default("novo"),
+    extractedMetadata: text("extracted_metadata"),
+    jobId: uuid("job_id").references(() => importJobs.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [
+    index("import_files_parent_idx").on(t.driveParentId),
+    index("import_files_status_idx").on(t.status),
+  ]
+);
+
+/** Rascunhos de imóveis aguardando revisão e aprovação humana */
+export const propertyImportDrafts = pgTable(
+  "property_import_drafts",
+  {
+    id: primaryId(),
+    status: importDraftStatus("status").notNull().default("aguardando_revisao"),
+
+    title: text("title").notNull(),
+    suggestedSlug: text("suggested_slug").notNull(),
+    propertyType: propertyType("property_type").notNull().default("apartamento"),
+    segment: segment("segment"),
+    purpose: listingPurpose("purpose").notNull().default("venda"),
+    description: text("description"),
+
+    priceCents: bigint("price_cents", { mode: "number" }),
+    priceLabel: text("price_label"),
+    priceVisible: boolean("price_visible").notNull().default(false),
+    condoFeeCents: bigint("condo_fee_cents", { mode: "number" }),
+    iptuCents: bigint("iptu_cents", { mode: "number" }),
+
+    areaTotalM2: numeric("area_total_m2", { precision: 10, scale: 2 }),
+    areaBuiltM2: numeric("area_built_m2", { precision: 10, scale: 2 }),
+    areasOptions: text("areas_options").array(),
+    bedrooms: smallint("bedrooms"),
+    suites: smallint("suites"),
+    bathrooms: smallint("bathrooms"),
+    parkingSpaces: smallint("parking_spaces"),
+
+    neighborhood: text("neighborhood"),
+    city: text("city").notNull().default("Niterói"),
+    state: char("state", { length: 2 }).notNull().default("RJ"),
+    zip: text("zip"),
+    addressStreet: text("address_street"),
+    addressNumber: text("address_number"),
+    addressComplement: text("address_complement"),
+    addressVisible: boolean("address_visible").notNull().default(false),
+
+    features: text("features").array(),
+    developer: text("developer"),
+    deliveryEstimate: date("delivery_estimate"),
+
+    // Indicadores de qualidade da extração
+    missingFields: text("missing_fields").array(),
+    conflicts: text("conflicts"), // JSON
+    duplicateWarning: text("duplicate_warning"), // JSON
+
+    sourceFolderId: text("source_folder_id"),
+    sourceFileIds: text("source_file_ids").array(),
+
+    reviewedBy: uuid("reviewed_by").references(() => users.id),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    approvedBy: uuid("approved_by").references(() => users.id),
+    approvedAt: timestamp("approved_at", { withTimezone: true }),
+
+    importedPropertyId: uuid("imported_property_id").references(() => properties.id, {
+      onDelete: "set null",
+    }),
+
+    ...timestamps,
+  },
+  (t) => [
+    index("import_drafts_status_idx").on(t.status),
+    index("import_drafts_imported_prop_idx").on(t.importedPropertyId),
+  ]
+);
+
+/** Imagens associadas a um rascunho de importação */
+export const propertyImportDraftImages = pgTable(
+  "property_import_draft_images",
+  {
+    id: primaryId(),
+    draftId: uuid("draft_id")
+      .notNull()
+      .references(() => propertyImportDrafts.id, { onDelete: "cascade" }),
+    driveFileId: text("drive_file_id").notNull(),
+    storagePath: text("storage_path"),
+    originalName: text("original_name").notNull(),
+    imageCategory: text("image_category").notNull().default("outro"), // fachada, area_comum, interior, planta, perspectiva, outro
+    sortOrder: smallint("sort_order").notNull().default(0),
+    isCover: boolean("is_cover").notNull().default(false),
+    selected: boolean("selected").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [
+    index("import_draft_images_draft_idx").on(t.draftId),
+  ]
+);
+

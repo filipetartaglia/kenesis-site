@@ -44,6 +44,11 @@ const AVAILABLE_PERMISSIONS = [
   
   { id: "settings.read", label: "Visualizar configurações", defaultAdmin: false, defaultBroker: false },
   { id: "settings.update", label: "Editar configurações", defaultAdmin: false, defaultBroker: false },
+
+  { id: "import.read", label: "Visualizar Kenesis Import", defaultAdmin: true, defaultBroker: false },
+  { id: "import.sync", label: "Sincronizar Google Drive", defaultAdmin: true, defaultBroker: false },
+  { id: "import.review", label: "Revisar rascunhos de importação", defaultAdmin: true, defaultBroker: false },
+  { id: "import.approve", label: "Aprovar e cadastrar imóveis", defaultAdmin: true, defaultBroker: false },
 ];
 
 type Props = {

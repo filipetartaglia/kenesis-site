@@ -1,14 +1,34 @@
 import { createAdminClient } from "@/lib/supabase/admin";
+import { getCurrentUser } from "@/server/auth";
 import { NextRequest, NextResponse } from "next/server";
 
 const MAX_SIZE = 10 * 1024 * 1024; // 10MB
+const ALLOWED_BUCKETS = ["properties", "team", "testimonials", "imports"];
+
+function sanitizeFolder(folder: string | null): string | null {
+  if (!folder) return null;
+  // Apenas letras, números, hífen e underline (evita path traversal e caracteres especiais)
+  const cleaned = folder.replace(/[^a-zA-Z0-9_-]/g, "");
+  return cleaned.length > 0 ? cleaned : null;
+}
 
 export async function POST(request: NextRequest) {
   try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+    }
+
     const formData = await request.formData();
     const file = formData.get("file") as File | null;
-    const folder = formData.get("folder") as string | null; // ex: "mansao-jardim-uba"
+    const rawFolder = formData.get("folder") as string | null;
     const bucket = (formData.get("bucket") as string) || "properties";
+
+    if (!ALLOWED_BUCKETS.includes(bucket)) {
+      return NextResponse.json({ error: "Bucket não permitido." }, { status: 400 });
+    }
+
+    const folder = sanitizeFolder(rawFolder);
 
     if (!file) {
       return NextResponse.json({ error: "Nenhum arquivo enviado." }, { status: 400 });
@@ -28,7 +48,7 @@ export async function POST(request: NextRequest) {
     }
 
     // Gerar um path único dentro do bucket
-    const ext = file.name.split(".").pop() || "webp";
+    const ext = file.name.split(".").pop()?.toLowerCase() || "webp";
     const timestamp = Date.now();
     const safeName = `${timestamp}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
     const storagePath = folder ? `${folder}/${safeName}` : safeName;
@@ -64,9 +84,23 @@ export async function POST(request: NextRequest) {
 
 export async function DELETE(request: NextRequest) {
   try {
+    const user = await getCurrentUser();
+    if (!user) {
+      return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+    }
+
     const { path, bucket = "properties" } = await request.json();
-    if (!path) {
+    if (!path || typeof path !== "string") {
       return NextResponse.json({ error: "Caminho não informado." }, { status: 400 });
+    }
+
+    if (!ALLOWED_BUCKETS.includes(bucket)) {
+      return NextResponse.json({ error: "Bucket não permitido." }, { status: 400 });
+    }
+
+    // Previne path traversal em deleção
+    if (path.includes("..") || path.startsWith("/")) {
+      return NextResponse.json({ error: "Caminho de arquivo inválido." }, { status: 400 });
     }
 
     const supabase = createAdminClient();

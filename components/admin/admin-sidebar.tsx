@@ -10,7 +10,8 @@ import {
   MessageSquareQuote, 
   Settings, 
   LogOut,
-  Menu
+  Menu,
+  FolderDown
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
@@ -21,6 +22,7 @@ import { logoutAction } from "@/server/auth/actions";
 const getNavItems = (user: AdminUserDetail) => [
   { label: "Dashboard", href: "/admin/dashboard", icon: LayoutDashboard, show: true },
   { label: "Imóveis", href: "/admin/imoveis", icon: Home, show: user.isMaster || user.permissions.includes('properties.read') },
+  { label: "Kenesis Import", href: "/admin/import", icon: FolderDown, show: user.isMaster || user.permissions.includes('import.read') },
   { label: "Leads", href: "/admin/leads", icon: Users, show: user.isMaster || user.permissions.includes('leads.read') },
   { label: "Usuários", href: "/admin/usuarios", icon: UserSquare2, show: user.isMaster || user.permissions.includes('users.read') },
   { label: "Depoimentos", href: "/admin/depoimentos", icon: MessageSquareQuote, show: user.isMaster || user.permissions.includes('testimonials.read') },
