@@ -81,8 +81,8 @@ export default async function ImportFilesPage({
           <ArrowLeft size={16} />
         </Link>
         <AdminPageHeader
-          title="Arquivos do Google Drive"
-          description="Lista completa de arquivos encontrados na pasta autorizada da Kenesis."
+          title="Histórico de Arquivos Processados"
+          description="Lista completa de arquivos recebidos por upload direto ou sincronizados do Google Drive."
         />
       </div>
 
@@ -143,7 +143,7 @@ export default async function ImportFilesPage({
                   <th className="p-3 font-semibold">Tamanho</th>
                   <th className="p-3 font-semibold">Modificado em</th>
                   <th className="p-3 font-semibold">Status de Processamento</th>
-                  <th className="p-3 text-right font-semibold">Google Drive</th>
+                  <th className="p-3 text-right font-semibold">Origem</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100">
@@ -172,10 +172,12 @@ export default async function ImportFilesPage({
                           rel="noreferrer"
                           className="inline-flex items-center gap-1 font-semibold text-kenesis-green hover:underline"
                         >
-                          Abrir <ExternalLink size={12} />
+                          Google Drive <ExternalLink size={12} />
                         </a>
                       ) : (
-                        <span className="text-gray-400">—</span>
+                        <span className="rounded bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600">
+                          Upload Direto
+                        </span>
                       )}
                     </td>
                   </tr>

@@ -40,7 +40,10 @@ export default async function DraftDetailPage({
         />
       </div>
 
-      <ImportDraftReview data={detail} />
+      <ImportDraftReview
+        data={detail}
+        supabaseUrl={process.env.NEXT_PUBLIC_SUPABASE_URL}
+      />
     </div>
   );
 }

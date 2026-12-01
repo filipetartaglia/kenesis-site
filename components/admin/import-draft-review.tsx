@@ -10,7 +10,9 @@ import {
   setDraftImageCoverAction,
   toggleDraftImageSelectionAction,
   updateDraftAction,
+  updateDraftImageCategoryAction,
 } from "@/server/import/actions";
+import Link from "next/link";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -26,7 +28,20 @@ import {
 } from "lucide-react";
 import { useRouter } from "next/navigation";
 
-export function ImportDraftReview({ data }: { data: DraftDetail }) {
+function getImagePreviewUrl(supabaseUrl: string | undefined, storagePath: string | null): string | null {
+  if (!storagePath) return null;
+  if (storagePath.startsWith("/") || storagePath.startsWith("http")) return storagePath;
+  if (!supabaseUrl) return null;
+  return `${supabaseUrl}/storage/v1/object/public/properties/${storagePath}`;
+}
+
+export function ImportDraftReview({
+  data,
+  supabaseUrl,
+}: {
+  data: DraftDetail;
+  supabaseUrl?: string;
+}) {
   const { draft, images, sourceFiles, parsedConflicts, parsedDuplicates } = data;
   const router = useRouter();
 
@@ -35,6 +50,15 @@ export function ImportDraftReview({ data }: { data: DraftDetail }) {
     null
   );
   const [imageList, setImageList] = useState(images);
+
+  const handleCategoryChange = (imageId: string, newCategory: string) => {
+    setImageList((prev) =>
+      prev.map((img) => (img.id === imageId ? { ...img, imageCategory: newCategory } : img))
+    );
+    startTransition(async () => {
+      await updateDraftImageCategoryAction(imageId, newCategory);
+    });
+  };
 
   const formatCents = (cents: number | null | undefined): string => {
     if (!cents) return "";
@@ -530,69 +554,92 @@ export function ImportDraftReview({ data }: { data: DraftDetail }) {
             {imageList.length === 0 ? (
               <div className="py-8 text-center text-xs text-gray-500">
                 <ImageIcon size={32} className="mx-auto mb-2 text-gray-300" />
-                Nenhuma imagem encontrada nesta pasta do Drive.
+                Nenhuma imagem encontrada neste rascunho.
               </div>
             ) : (
-              <div className="grid max-h-[500px] grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3">
-                {imageList.map((img) => (
-                  <div
-                    key={img.id}
-                    className={`group relative overflow-hidden rounded-lg border text-left transition-all ${
-                      img.selected
-                        ? "border-kenesis-green/40 bg-white ring-2 ring-kenesis-green/30"
-                        : "border-gray-200 bg-gray-50 opacity-50"
-                    }`}
-                  >
-                    <div className="relative flex aspect-square items-center justify-center bg-gray-100">
-                      <ImageIcon size={24} className="text-gray-400" />
-                      {img.isCover && (
-                        <span className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded bg-kenesis-green px-1.5 py-0.5 text-[9px] font-bold text-white shadow-sm">
-                          <Star size={10} fill="currentColor" /> Capa
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="p-2">
-                      <p className="truncate text-[11px] font-medium text-gray-800" title={img.originalName}>
-                        {img.originalName}
-                      </p>
-                      <span className="mt-0.5 inline-block rounded bg-gray-100 px-1.5 py-0.2 text-[9px] font-medium text-gray-600 capitalize">
-                        {img.imageCategory.replace("_", " ")}
-                      </span>
-
-                      <div className="mt-2 flex items-center justify-between border-t border-gray-100 pt-1.5 text-xs">
-                        <button
-                          type="button"
-                          onClick={() => handleToggleImage(img.id, img.selected)}
-                          className={`text-[10px] font-semibold ${
-                            img.selected ? "text-red-600 hover:underline" : "text-kenesis-green hover:underline"
-                          }`}
-                        >
-                          {img.selected ? "Remover" : "Incluir"}
-                        </button>
-
-                        {img.selected && !img.isCover && (
-                          <button
-                            type="button"
-                            onClick={() => handleSetCover(img.id)}
-                            className="flex items-center gap-0.5 text-[10px] text-gray-500 hover:text-kenesis-green"
-                          >
-                            <Star size={10} /> Tornar Capa
-                          </button>
+              <div className="grid max-h-[540px] grid-cols-2 gap-3 overflow-y-auto pr-1 sm:grid-cols-3">
+                {imageList.map((img) => {
+                  const previewUrl = getImagePreviewUrl(supabaseUrl, img.storagePath);
+                  return (
+                    <div
+                      key={img.id}
+                      className={`group relative overflow-hidden rounded-lg border text-left transition-all ${
+                        img.selected
+                          ? "border-kenesis-green/40 bg-white ring-2 ring-kenesis-green/30"
+                          : "border-gray-200 bg-gray-50 opacity-50"
+                      }`}
+                    >
+                      <div className="relative flex aspect-square items-center justify-center overflow-hidden bg-gray-100">
+                        {previewUrl ? (
+                          <img
+                            src={previewUrl}
+                            alt={img.originalName}
+                            className="h-full w-full object-cover"
+                            loading="lazy"
+                          />
+                        ) : (
+                          <ImageIcon size={24} className="text-gray-400" />
+                        )}
+                        {img.isCover && (
+                          <span className="absolute left-1.5 top-1.5 flex items-center gap-1 rounded bg-kenesis-green px-1.5 py-0.5 text-[9px] font-bold text-white shadow-sm">
+                            <Star size={10} fill="currentColor" /> Capa
+                          </span>
                         )}
                       </div>
+
+                      <div className="p-2">
+                        <p className="truncate text-[11px] font-medium text-gray-800" title={img.originalName}>
+                          {img.originalName}
+                        </p>
+
+                        <select
+                          aria-label={`Categoria de ${img.originalName}`}
+                          value={img.imageCategory}
+                          onChange={(e) => handleCategoryChange(img.id, e.target.value)}
+                          className="mt-1 w-full rounded border border-gray-200 bg-gray-50 px-1.5 py-0.5 text-[10px] font-medium text-gray-700 outline-none focus:border-kenesis-green"
+                        >
+                          <option value="fachada">Fachada</option>
+                          <option value="area_comum">Área Comum</option>
+                          <option value="interior">Interior</option>
+                          <option value="planta">Planta</option>
+                          <option value="perspectiva">Perspectiva</option>
+                          <option value="outro">Outro</option>
+                        </select>
+
+                        <div className="mt-2 flex items-center justify-between border-t border-gray-100 pt-1.5 text-xs">
+                          <button
+                            type="button"
+                            onClick={() => handleToggleImage(img.id, img.selected)}
+                            className={`text-[10px] font-semibold ${
+                              img.selected ? "text-red-600 hover:underline" : "text-kenesis-green hover:underline"
+                            }`}
+                          >
+                            {img.selected ? "Remover" : "Incluir"}
+                          </button>
+
+                          {img.selected && !img.isCover && (
+                            <button
+                              type="button"
+                              onClick={() => handleSetCover(img.id)}
+                              className="flex items-center gap-0.5 text-[10px] text-gray-500 hover:text-kenesis-green"
+                            >
+                              <Star size={10} /> Tornar Capa
+                            </button>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
           </AdminCard>
 
-          {/* Documentos de Origem do Drive */}
+          {/* Documentos e Materiais de Origem */}
           <AdminCard className="p-6">
-            <h3 className="mb-2 text-sm font-semibold text-gray-900">Materiais de Origem no Drive</h3>
+            <h3 className="mb-2 text-sm font-semibold text-gray-900">Materiais de Origem</h3>
             <p className="mb-4 text-xs text-gray-500">
-              Arquivos de onde os dados acima foram extraídos. Abra para conferir informações originais.
+              Arquivos analisados que originaram os dados deste rascunho.
             </p>
 
             {sourceFiles.length === 0 ? (
@@ -607,8 +654,10 @@ export function ImportDraftReview({ data }: { data: DraftDetail }) {
                     <div className="flex items-center gap-2 overflow-hidden">
                       {file.mimeType.includes("pdf") ? (
                         <FileText size={16} className="shrink-0 text-red-500" />
-                      ) : file.mimeType.includes("spreadsheet") || file.name.endsWith(".xlsx") ? (
+                      ) : file.mimeType.includes("spreadsheet") || /\.(xlsx|xls|csv)$/i.test(file.name) ? (
                         <FileSpreadsheet size={16} className="shrink-0 text-emerald-600" />
+                      ) : file.mimeType.startsWith("image/") ? (
+                        <ImageIcon size={16} className="shrink-0 text-blue-500" />
                       ) : (
                         <FileText size={16} className="shrink-0 text-gray-400" />
                       )}
@@ -625,7 +674,9 @@ export function ImportDraftReview({ data }: { data: DraftDetail }) {
                         Ver no Drive <ExternalLink size={12} />
                       </a>
                     ) : (
-                      <span className="text-[10px] text-gray-400">Drive ID: {file.id.slice(0, 8)}...</span>
+                      <span className="shrink-0 rounded bg-gray-200/70 px-1.5 py-0.5 text-[10px] font-medium text-gray-600">
+                        Upload Direto
+                      </span>
                     )}
                   </li>
                 ))}
@@ -642,24 +693,34 @@ export function ImportDraftReview({ data }: { data: DraftDetail }) {
             </p>
 
             <div className="flex flex-col gap-2.5">
-              <button
-                type="button"
-                onClick={handleApprove}
-                disabled={isPending || draft.status === "importado"}
-                className="flex w-full items-center justify-center gap-2 rounded-lg bg-kenesis-green py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-kenesis-greenDark disabled:opacity-50"
-              >
-                {isPending ? (
-                  <Loader2 size={16} className="animate-spin" />
-                ) : (
+              {draft.status === "importado" && draft.importedPropertyId ? (
+                <Link
+                  href={`/admin/imoveis/editar/${draft.importedPropertyId}`}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-emerald-700 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-emerald-800"
+                >
                   <CheckCircle2 size={16} />
-                )}
-                {draft.status === "importado" ? "Já Importado ao Catálogo" : "Aprovar e Criar Imóvel Oficial"}
-              </button>
+                  Ver Imóvel Criado no Catálogo Oficial
+                </Link>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleApprove}
+                  disabled={isPending || draft.status === "importado"}
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-kenesis-green py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-kenesis-greenDark disabled:opacity-50"
+                >
+                  {isPending ? (
+                    <Loader2 size={16} className="animate-spin" />
+                  ) : (
+                    <CheckCircle2 size={16} />
+                  )}
+                  Aprovar e Criar Imóvel Oficial
+                </button>
+              )}
 
               <button
                 type="button"
                 onClick={handleReject}
-                disabled={isPending || draft.status === "rejeitado"}
+                disabled={isPending || draft.status === "rejeitado" || draft.status === "importado"}
                 className="flex w-full items-center justify-center gap-2 rounded-lg border border-red-200 py-2.5 text-xs font-semibold text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50"
               >
                 <Trash2 size={14} />

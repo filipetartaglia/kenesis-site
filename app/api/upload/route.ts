@@ -4,6 +4,15 @@ import { NextRequest, NextResponse } from "next/server";
 
 const MAX_SIZE = 10 * 1024 * 1024; // 10MB
 const ALLOWED_BUCKETS = ["properties", "team", "testimonials", "imports"];
+const ALLOWED_EXTENSIONS = ["webp", "jpg", "jpeg", "png", "avif"];
+
+const EXT_TO_MIME: Record<string, string> = {
+  webp: "image/webp",
+  jpg: "image/jpeg",
+  jpeg: "image/jpeg",
+  png: "image/png",
+  avif: "image/avif",
+};
 
 function sanitizeFolder(folder: string | null): string | null {
   if (!folder) return null;
@@ -12,11 +21,29 @@ function sanitizeFolder(folder: string | null): string | null {
   return cleaned.length > 0 ? cleaned : null;
 }
 
+function canManageUploads(user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>): boolean {
+  if (user.isMaster || user.role === "admin") return true;
+  const uploadPerms = [
+    "properties.create",
+    "properties.update",
+    "testimonials.create",
+    "testimonials.update",
+    "users.create",
+    "users.update",
+    "import.sync",
+    "import.review",
+  ];
+  return uploadPerms.some((p) => user.permissions.includes(p));
+}
+
 export async function POST(request: NextRequest) {
   try {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+    }
+    if (!canManageUploads(user)) {
+      return NextResponse.json({ error: "Sem permissão para enviar arquivos." }, { status: 403 });
     }
 
     const formData = await request.formData();
@@ -38,8 +65,14 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: "Arquivo excede 10MB." }, { status: 400 });
     }
 
-    const allowedTypes = ["image/webp", "image/jpeg", "image/jpg", "image/png", "image/avif"];
-    const normalizedType = file.type === "image/jpg" ? "image/jpeg" : (file.type || "image/jpeg");
+    const rawExt = file.name.split(".").pop()?.toLowerCase() || "";
+    const ext = ALLOWED_EXTENSIONS.includes(rawExt) ? rawExt : "webp";
+
+    const allowedTypes = ["image/webp", "image/jpeg", "image/png", "image/avif"];
+    let normalizedType = file.type === "image/jpg" ? "image/jpeg" : file.type;
+    if (!normalizedType || normalizedType === "application/octet-stream") {
+      normalizedType = EXT_TO_MIME[ext] || "image/jpeg";
+    }
     if (!allowedTypes.includes(normalizedType)) {
       return NextResponse.json(
         { error: "Formato não suportado. Use WEBP, JPG, PNG ou AVIF." },
@@ -48,7 +81,6 @@ export async function POST(request: NextRequest) {
     }
 
     // Gerar um path único dentro do bucket
-    const ext = file.name.split(".").pop()?.toLowerCase() || "webp";
     const timestamp = Date.now();
     const safeName = `${timestamp}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
     const storagePath = folder ? `${folder}/${safeName}` : safeName;
@@ -87,6 +119,9 @@ export async function DELETE(request: NextRequest) {
     const user = await getCurrentUser();
     if (!user) {
       return NextResponse.json({ error: "Não autorizado." }, { status: 401 });
+    }
+    if (!canManageUploads(user)) {
+      return NextResponse.json({ error: "Sem permissão para excluir arquivos." }, { status: 403 });
     }
 
     const { path, bucket = "properties" } = await request.json();

@@ -1,6 +1,7 @@
 import { AdminPageHeader } from "@/components/admin/admin-page-header";
 import { AdminCard } from "@/components/admin/admin-card";
 import { ImportSyncButton } from "@/components/admin/import-sync-button";
+import { ImportUploader } from "@/components/admin/import-uploader";
 import { StatusBadge } from "@/components/admin/status-badge";
 import { requireAuth } from "@/server/auth";
 import { getImportOverview, listDraftsAction } from "@/server/import/actions";
@@ -33,6 +34,7 @@ export default async function ImportOverviewPage({
     redirect("/admin/dashboard");
   }
 
+  const canSync = user.isMaster || user.role === "admin" || user.permissions.includes("import.sync");
   const overview = await getImportOverview();
   const recentDrafts = await listDraftsAction();
 
@@ -40,11 +42,18 @@ export default async function ImportOverviewPage({
     <div className="space-y-6">
       <AdminPageHeader
         title="Kenesis Import"
-        description="Integração inteligente com Google Drive, extração de materiais e preparação de imóveis."
-        action={<ImportSyncButton isConnected={overview.connection.connected} />}
+        description="Envie o .zip ou pasta do imóvel para extrair informações, organizar fotos e preparar o rascunho oficial."
+        action={
+          <Link
+            href="/admin/import/rascunhos"
+            className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-700 shadow-sm hover:bg-gray-50"
+          >
+            Ver Todos os Rascunhos ({recentDrafts.length}) <ArrowRight size={14} />
+          </Link>
+        }
       />
 
-      {/* Alertas de URL (retorno de autenticação OAuth) */}
+      {/* Alertas de retorno (se usarem OAuth opcional) */}
       {searchParams.connected && (
         <div className="flex items-center gap-2 rounded-lg border border-green-200 bg-green-50 p-4 text-sm font-medium text-green-800">
           <CheckCircle size={18} className="text-green-600" />
@@ -59,73 +68,15 @@ export default async function ImportOverviewPage({
         </div>
       )}
 
-      {/* Card de Conexão com o Google Drive */}
-      <AdminCard className="p-6">
-        <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
-          <div className="flex items-start gap-4">
-            <div
-              className={`rounded-xl p-3 ${
-                overview.connection.connected
-                  ? "bg-green-100 text-green-700"
-                  : "bg-amber-100 text-amber-700"
-              }`}
-            >
-              <HardDrive size={28} />
-            </div>
-            <div>
-              <div className="flex items-center gap-2">
-                <h3 className="text-base font-semibold text-gray-900">Google Drive Kenesis</h3>
-                <span
-                  className={`rounded-full px-2.5 py-0.5 text-xs font-semibold ${
-                    overview.connection.connected
-                      ? "bg-green-100 text-green-800"
-                      : "bg-amber-100 text-amber-800"
-                  }`}
-                >
-                  {overview.connection.connected ? "Conectado" : "Desconectado"}
-                </span>
-              </div>
-              <p className="mt-1 text-xs text-gray-500">
-                {overview.connection.connected
-                  ? `Conta conectada: ${overview.connection.email}`
-                  : "Nenhuma conta autenticada. Conecte com sua conta Google para ler os materiais."}
-              </p>
-              <p className="mt-0.5 text-xs text-gray-400">
-                Pasta Autorizada:{" "}
-                <a
-                  href={`https://drive.google.com/drive/folders/${overview.connection.rootFolderId}`}
-                  target="_blank"
-                  rel="noreferrer"
-                  className="inline-flex items-center gap-1 font-mono text-kenesis-green hover:underline"
-                >
-                  {overview.connection.rootFolderId} <ExternalLink size={10} />
-                </a>
-              </p>
-            </div>
-          </div>
-
-          <div>
-            {!overview.connection.connected ? (
-              <a
-                href="/api/auth/google/login"
-                className="inline-flex items-center gap-2 rounded-lg bg-kenesis-green px-5 py-2.5 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-kenesis-greenDark"
-              >
-                <FolderSync size={16} />
-                Conectar Google Drive
-              </a>
-            ) : (
-              <div className="flex items-center gap-3">
-                <a
-                  href="/api/auth/google/login"
-                  className="rounded-lg border border-gray-300 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"
-                >
-                  Reconectar Conta
-                </a>
-              </div>
-            )}
-          </div>
-        </div>
-      </AdminCard>
+      {/* Fluxo Principal: Upload Direto (Arquivos, Pasta ou .ZIP do Drive) */}
+      {canSync ? (
+        <ImportUploader />
+      ) : (
+        <AdminCard className="p-6 text-xs text-gray-600">
+          Você tem permissão apenas para visualizar e revisar importações. Solicite a permissão{" "}
+          <code>import.sync</code> a um administrador caso precise enviar novos lotes.
+        </AdminCard>
+      )}
 
       {/* Grid de Métricas */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
@@ -195,45 +146,6 @@ export default async function ImportOverviewPage({
         </div>
       </div>
 
-      {/* Ações e Navegação Rápida */}
-      <div className="grid gap-6 md:grid-cols-2">
-        <Link
-          href="/admin/import/rascunhos"
-          className="group flex items-center justify-between rounded-xl border border-gray-200 bg-white p-6 shadow-sm transition-all hover:border-kenesis-green hover:shadow-md"
-        >
-          <div>
-            <h4 className="text-base font-semibold text-gray-900 group-hover:text-kenesis-green">
-              Rascunhos de Imóveis &rarr;
-            </h4>
-            <p className="mt-1 text-xs text-gray-500">
-              Revise informações extraídas, selecione fotos de capa e aprove para inclusão no
-              catálogo oficial.
-            </p>
-          </div>
-          <span className="rounded-lg bg-gray-50 p-3 text-gray-600 group-hover:bg-kenesis-green/10 group-hover:text-kenesis-green">
-            <FileText size={24} />
-          </span>
-        </Link>
-
-        <Link
-          href="/admin/import/arquivos"
-          className="group flex items-center justify-between rounded-xl border border-gray-200 bg-white p-6 shadow-sm transition-all hover:border-kenesis-green hover:shadow-md"
-        >
-          <div>
-            <h4 className="text-base font-semibold text-gray-900 group-hover:text-kenesis-green">
-              Explorador de Arquivos do Drive &rarr;
-            </h4>
-            <p className="mt-1 text-xs text-gray-500">
-              Visualize a árvore de arquivos, PDFs, planilhas e imagens encontradas na pasta da
-              Kenesis.
-            </p>
-          </div>
-          <span className="rounded-lg bg-gray-50 p-3 text-gray-600 group-hover:bg-kenesis-green/10 group-hover:text-kenesis-green">
-            <Files size={24} />
-          </span>
-        </Link>
-      </div>
-
       {/* Rascunhos Recentes */}
       <AdminCard className="p-6">
         <div className="mb-4 flex items-center justify-between">
@@ -248,8 +160,8 @@ export default async function ImportOverviewPage({
 
         {recentDrafts.length === 0 ? (
           <div className="py-8 text-center text-xs text-gray-500">
-            Nenhum rascunho encontrado. Conecte sua conta do Google Drive e clique em{" "}
-            <strong>Sincronizar Pasta do Drive</strong> acima.
+            Nenhum rascunho encontrado ainda. Arraste o <strong>.zip</strong> ou a pasta de um imóvel
+            na área acima para gerar seu primeiro rascunho.
           </div>
         ) : (
           <div className="overflow-x-auto">
@@ -302,6 +214,106 @@ export default async function ImportOverviewPage({
           </div>
         )}
       </AdminCard>
+
+      {/* Navegação Rápida */}
+      <div className="grid gap-6 md:grid-cols-2">
+        <Link
+          href="/admin/import/rascunhos"
+          className="group flex items-center justify-between rounded-xl border border-gray-200 bg-white p-6 shadow-sm transition-all hover:border-kenesis-green hover:shadow-md"
+        >
+          <div>
+            <h4 className="text-base font-semibold text-gray-900 group-hover:text-kenesis-green">
+              Rascunhos de Imóveis &rarr;
+            </h4>
+            <p className="mt-1 text-xs text-gray-500">
+              Revise informações extraídas, selecione fotos de capa e aprove para inclusão no
+              catálogo oficial.
+            </p>
+          </div>
+          <span className="rounded-lg bg-gray-50 p-3 text-gray-600 group-hover:bg-kenesis-green/10 group-hover:text-kenesis-green">
+            <FileText size={24} />
+          </span>
+        </Link>
+
+        <Link
+          href="/admin/import/arquivos"
+          className="group flex items-center justify-between rounded-xl border border-gray-200 bg-white p-6 shadow-sm transition-all hover:border-kenesis-green hover:shadow-md"
+        >
+          <div>
+            <h4 className="text-base font-semibold text-gray-900 group-hover:text-kenesis-green">
+              Histórico de Arquivos Processados &rarr;
+            </h4>
+            <p className="mt-1 text-xs text-gray-500">
+              Consulte todos os PDFs, planilhas e imagens já analisados e seus status de deduplicação.
+            </p>
+          </div>
+          <span className="rounded-lg bg-gray-50 p-3 text-gray-600 group-hover:bg-kenesis-green/10 group-hover:text-kenesis-green">
+            <Files size={24} />
+          </span>
+        </Link>
+      </div>
+
+      {/* Integração Direta com Google Drive API (Opcional / Avançado) */}
+      <details className="rounded-xl border border-gray-200 bg-white p-5 shadow-sm">
+        <summary className="flex cursor-pointer items-center justify-between text-xs font-semibold text-gray-600 hover:text-gray-900">
+          <span className="flex items-center gap-2">
+            <HardDrive size={16} />
+            Conexão Automática via Google Drive API (Opcional — Requer credenciais OAuth)
+          </span>
+          <span
+            className={`rounded-full px-2.5 py-0.5 text-[10px] font-semibold ${
+              overview.connection.connected
+                ? "bg-green-100 text-green-800"
+                : "bg-gray-100 text-gray-600"
+            }`}
+          >
+            {overview.connection.connected ? "Conectado" : "Opcional / Desconectado"}
+          </span>
+        </summary>
+
+        <div className="mt-4 flex flex-col justify-between gap-4 border-t border-gray-100 pt-4 md:flex-row md:items-center">
+          <div>
+            <p className="text-xs text-gray-600">
+              {overview.connection.connected
+                ? `Conta conectada: ${overview.connection.email}`
+                : "Você não precisa configurar isto para usar o importador acima. Caso deseje conectar o Drive diretamente no futuro, configure as variáveis GOOGLE_CLIENT_ID e GOOGLE_CLIENT_SECRET."}
+            </p>
+            <p className="mt-1 text-xs text-gray-400">
+              Pasta de referência no Drive:{" "}
+              <a
+                href={`https://drive.google.com/drive/folders/${overview.connection.rootFolderId}`}
+                target="_blank"
+                rel="noreferrer"
+                className="inline-flex items-center gap-1 font-mono text-kenesis-green hover:underline"
+              >
+                {overview.connection.rootFolderId} <ExternalLink size={10} />
+              </a>
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {overview.connection.connected ? (
+              <>
+                <ImportSyncButton isConnected={overview.connection.connected} />
+                <a
+                  href="/api/auth/google/login"
+                  className="rounded-lg border border-gray-300 px-3 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50"
+                >
+                  Reconectar
+                </a>
+              </>
+            ) : (
+              <a
+                href="/api/auth/google/login"
+                className="inline-flex items-center gap-2 rounded-lg border border-gray-300 bg-white px-4 py-2 text-xs font-semibold text-gray-700 hover:bg-gray-50"
+              >
+                <FolderSync size={14} />
+                Conectar Google Drive (OAuth)
+              </a>
+            )}
+          </div>
+        </div>
+      </details>
     </div>
   );
 }

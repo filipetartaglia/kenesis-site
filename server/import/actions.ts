@@ -9,12 +9,12 @@ import {
   propertyImages,
   propertyImportDraftImages,
   propertyImportDrafts,
+  propertySlugHistory,
 } from "@/db/schema";
 import { createAdminClient } from "@/lib/supabase/admin";
 import { getCurrentUser } from "@/server/auth";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { revalidatePath } from "next/cache";
-import { redirect } from "next/navigation";
 import { checkDuplicates, DuplicateMatch } from "./deduplication";
 import {
   classifyImageCategory,
@@ -22,7 +22,6 @@ import {
   extractFromPdf,
   extractFromSpreadsheet,
   ExtractedPropertyData,
-  parseBrlToCents,
   slugify,
 } from "./extractor";
 import {
@@ -31,6 +30,28 @@ import {
   getActiveDriveConnection,
   listDriveFolderContents,
 } from "./google-drive";
+
+function parseCurrencyInput(value: string | null | undefined): number | null {
+  if (!value) return null;
+  const cleaned = value.replace(/[R$\s.]/g, "").replace(",", ".");
+  const num = parseFloat(cleaned);
+  if (isNaN(num) || num <= 0) return null;
+  return Math.round(num * 100);
+}
+
+function parseDecimalInput(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const cleaned = value.trim().replace(",", ".");
+  const num = parseFloat(cleaned);
+  return isNaN(num) ? null : num.toString();
+}
+
+function hasImportPermission(
+  user: NonNullable<Awaited<ReturnType<typeof getCurrentUser>>>,
+  perm: "import.read" | "import.sync" | "import.review" | "import.approve"
+): boolean {
+  return user.isMaster || user.role === "admin" || user.permissions.includes(perm);
+}
 
 // ---------------------------------------------------------------- OVERVIEW & METRICS
 
@@ -426,6 +447,187 @@ export async function syncDriveFolderAction(
   }
 }
 
+// ---------------------------------------------------------------- IMPORTAÇÃO POR UPLOAD DIRETO / ZIP
+
+export type CreateDraftFromUploadInput = {
+  propertyName: string;
+  extractedSources: Array<{
+    fileId: string;
+    name: string;
+    alreadyImported?: boolean;
+    data: Partial<ExtractedPropertyData>;
+  }>;
+  uploadedImages: Array<{
+    storagePath: string;
+    originalName: string;
+    folderContext?: string;
+    sizeBytes?: number;
+  }>;
+};
+
+export async function createDraftFromUploadAction(
+  input: CreateDraftFromUploadInput
+): Promise<{ success: boolean; draftId?: string; message: string }> {
+  const user = await getCurrentUser();
+  if (!user || !hasImportPermission(user, "import.sync")) {
+    return { success: false, message: "Sem permissão para importar imóveis." };
+  }
+
+  const cleanTitle = input.propertyName.trim() || "Novo Imóvel Importado";
+
+  try {
+    const [job] = await db
+      .insert(importJobs)
+      .values({
+        folderId: `upload:${slugify(cleanTitle) || "lote"}`,
+        folderName: cleanTitle,
+        status: "processando",
+        totalFiles: input.extractedSources.length + input.uploadedImages.length,
+        startedAt: new Date(),
+        createdBy: user.id,
+      })
+      .returning({ id: importJobs.id });
+
+    // Registrar imagens no import_files para rastreabilidade
+    const imageFileIds: string[] = [];
+    for (const img of input.uploadedImages) {
+      const storageFileId = `storage:${img.storagePath}`;
+      imageFileIds.push(storageFileId);
+
+      await db
+        .insert(importFiles)
+        .values({
+          driveFileId: storageFileId,
+          driveParentId: `upload:${slugify(cleanTitle) || "lote"}`,
+          name: img.originalName,
+          mimeType: "image/*",
+          fileExtension: img.originalName.split(".").pop()?.toLowerCase() || null,
+          sizeBytes: img.sizeBytes || null,
+          modifiedTime: new Date(),
+          status: "processado",
+          jobId: job.id,
+        })
+        .onConflictDoNothing();
+    }
+
+    const sourceFileIds = [
+      ...input.extractedSources.map((s) => s.fileId),
+      ...imageFileIds,
+    ];
+
+    // Consolidar dados extraídos de PDFs e planilhas
+    const consolidated = consolidateExtractedData(
+      cleanTitle,
+      input.extractedSources.map((s) => ({ name: s.name, data: s.data }))
+    );
+
+    // Verificar duplicidades no catálogo oficial e em outros rascunhos
+    const duplicateMatches = await checkDuplicates({
+      title: consolidated.title || cleanTitle,
+      slug: consolidated.suggestedSlug,
+      neighborhood: consolidated.neighborhood,
+      developer: consolidated.developer,
+      sourceFileIds,
+    });
+
+    // Avisar também se algum documento já havia sido importado anteriormente (via SHA-256)
+    const reusedDocs = input.extractedSources.filter((s) => s.alreadyImported);
+    for (const doc of reusedDocs) {
+      duplicateMatches.push({
+        type: "rascunho_existente",
+        id: doc.fileId,
+        title: doc.name,
+        slug: consolidated.suggestedSlug || slugify(cleanTitle),
+        matchReason: `O arquivo "${doc.name}" já foi importado anteriormente (hash SHA-256 idêntico).`,
+        confidence: "alta",
+      });
+    }
+
+    const initialStatus =
+      consolidated.missingFields.length > 0 ? "com_pendencias" : "aguardando_revisao";
+
+    const [createdDraft] = await db
+      .insert(propertyImportDrafts)
+      .values({
+        title: consolidated.title || cleanTitle,
+        suggestedSlug: consolidated.suggestedSlug || slugify(cleanTitle),
+        propertyType: consolidated.propertyType || "apartamento",
+        segment: consolidated.segment || null,
+        purpose: consolidated.purpose || "venda",
+        priceCents: consolidated.priceCents || null,
+        priceLabel: consolidated.priceLabel || null,
+        priceVisible: !!consolidated.priceCents,
+        condoFeeCents: consolidated.condoFeeCents || null,
+        iptuCents: consolidated.iptuCents || null,
+        areaBuiltM2: consolidated.areaBuiltM2 || null,
+        areasOptions: consolidated.areasOptions || null,
+        bedrooms: consolidated.bedrooms || null,
+        suites: consolidated.suites || null,
+        bathrooms: consolidated.bathrooms || null,
+        parkingSpaces: consolidated.parkingSpaces || null,
+        neighborhood: consolidated.neighborhood || null,
+        city: "Niterói",
+        state: "RJ",
+        developer: consolidated.developer || null,
+        features: consolidated.features || null,
+        description: consolidated.description || null,
+        missingFields: consolidated.missingFields,
+        conflicts:
+          Object.keys(consolidated.conflicts).length > 0
+            ? JSON.stringify(consolidated.conflicts)
+            : null,
+        duplicateWarning:
+          duplicateMatches.length > 0 ? JSON.stringify(duplicateMatches) : null,
+        sourceFolderId: `upload:${slugify(cleanTitle) || "lote"}`,
+        sourceFileIds,
+        status: initialStatus,
+      })
+      .returning({ id: propertyImportDrafts.id });
+
+    // Vincular imagens enviadas ao rascunho
+    if (input.uploadedImages.length > 0) {
+      await db.insert(propertyImportDraftImages).values(
+        input.uploadedImages.map((img, idx) => ({
+          draftId: createdDraft.id,
+          driveFileId: `storage:${img.storagePath}`,
+          storagePath: img.storagePath,
+          originalName: img.originalName,
+          imageCategory: classifyImageCategory(img.originalName, img.folderContext || cleanTitle),
+          sortOrder: idx,
+          isCover: idx === 0,
+          selected: true,
+        }))
+      );
+    }
+
+    await db
+      .update(importJobs)
+      .set({
+        status: "concluido",
+        processedFiles: input.extractedSources.length + input.uploadedImages.length,
+        finishedAt: new Date(),
+        updatedAt: new Date(),
+      })
+      .where(eq(importJobs.id, job.id));
+
+    revalidatePath("/admin/import");
+    revalidatePath("/admin/import/rascunhos");
+    revalidatePath("/admin/import/arquivos");
+
+    return {
+      success: true,
+      draftId: createdDraft.id,
+      message: `Rascunho "${consolidated.title}" criado com ${input.uploadedImages.length} fotos e ${input.extractedSources.length} documentos analisados.`,
+    };
+  } catch (err: any) {
+    console.error("Erro ao criar rascunho via upload:", err);
+    return {
+      success: false,
+      message: err.message || "Erro interno ao consolidar rascunho de importação.",
+    };
+  }
+}
+
 // ---------------------------------------------------------------- GESTÃO DE RASCUNHOS
 
 export type DraftListItem = {
@@ -573,32 +775,48 @@ export async function updateDraftAction(
   formData: FormData
 ): Promise<{ success?: boolean; error?: string }> {
   const user = await getCurrentUser();
-  if (!user || (!user.isMaster && !user.permissions.includes("import.review") && user.role !== "admin")) {
+  if (!user || !hasImportPermission(user, "import.review")) {
     return { error: "Sem permissão para revisar rascunhos." };
   }
 
   try {
-    const title = formData.get("title") as string;
-    const suggestedSlug = slugify((formData.get("suggestedSlug") as string) || title);
+    const [currentDraft] = await db
+      .select({ status: propertyImportDrafts.status })
+      .from(propertyImportDrafts)
+      .where(eq(propertyImportDrafts.id, draftId))
+      .limit(1);
+
+    if (!currentDraft) {
+      return { error: "Rascunho não encontrado." };
+    }
+    if (currentDraft.status === "importado") {
+      return { error: "Este rascunho já foi importado ao catálogo oficial." };
+    }
+
+    const title = ((formData.get("title") as string) || "").trim();
+    if (!title) {
+      return { error: "O título do imóvel é obrigatório." };
+    }
+    const suggestedSlug = slugify(((formData.get("suggestedSlug") as string) || title).trim());
     const propertyType = formData.get("propertyType") as any;
     const segment = (formData.get("segment") as any) || null;
     const purpose = (formData.get("purpose") as any) || "venda";
-    const priceCents = parseBrlToCents(formData.get("priceCents") as string);
-    const priceLabel = (formData.get("priceLabel") as string) || null;
+    const priceCents = parseCurrencyInput(formData.get("priceCents") as string);
+    const priceLabel = ((formData.get("priceLabel") as string) || "").trim() || null;
     const priceVisible = formData.get("priceVisible") === "on";
-    const condoFeeCents = parseBrlToCents(formData.get("condoFeeCents") as string);
-    const iptuCents = parseBrlToCents(formData.get("iptuCents") as string);
-    const areaBuiltM2 = (formData.get("areaBuiltM2") as string) || null;
+    const condoFeeCents = parseCurrencyInput(formData.get("condoFeeCents") as string);
+    const iptuCents = parseCurrencyInput(formData.get("iptuCents") as string);
+    const areaBuiltM2 = parseDecimalInput(formData.get("areaBuiltM2") as string);
     const bedrooms = formData.get("bedrooms") ? parseInt(formData.get("bedrooms") as string, 10) : null;
     const suites = formData.get("suites") ? parseInt(formData.get("suites") as string, 10) : null;
     const bathrooms = formData.get("bathrooms") ? parseInt(formData.get("bathrooms") as string, 10) : null;
     const parkingSpaces = formData.get("parkingSpaces") ? parseInt(formData.get("parkingSpaces") as string, 10) : null;
-    const neighborhood = (formData.get("neighborhood") as string) || null;
-    const city = (formData.get("city") as string) || "Niterói";
-    const state = (formData.get("state") as string) || "RJ";
-    const addressStreet = (formData.get("addressStreet") as string) || null;
-    const developer = (formData.get("developer") as string) || null;
-    const description = (formData.get("description") as string) || null;
+    const neighborhood = ((formData.get("neighborhood") as string) || "").trim() || null;
+    const city = ((formData.get("city") as string) || "").trim() || "Niterói";
+    const state = ((formData.get("state") as string) || "").trim().slice(0, 2).toUpperCase() || "RJ";
+    const addressStreet = ((formData.get("addressStreet") as string) || "").trim() || null;
+    const developer = ((formData.get("developer") as string) || "").trim() || null;
+    const description = ((formData.get("description") as string) || "").trim() || null;
 
     // Recalcular campos pendentes
     const missing: string[] = [];
@@ -606,6 +824,15 @@ export async function updateDraftAction(
     if (!neighborhood) missing.push("Bairro");
     if (!areaBuiltM2) missing.push("Metragem (m²)");
     if (!bedrooms) missing.push("Quartos");
+
+    // Revalidar possíveis duplicidades com os dados editados
+    const duplicateMatches = await checkDuplicates({
+      title,
+      slug: suggestedSlug,
+      neighborhood,
+      developer,
+      currentDraftId: draftId,
+    });
 
     await db
       .update(propertyImportDrafts)
@@ -632,6 +859,8 @@ export async function updateDraftAction(
         developer,
         description,
         missingFields: missing,
+        duplicateWarning:
+          duplicateMatches.length > 0 ? JSON.stringify(duplicateMatches) : null,
         status: missing.length > 0 ? "com_pendencias" : "aguardando_revisao",
         reviewedBy: user.id,
         reviewedAt: new Date(),
@@ -650,7 +879,12 @@ export async function updateDraftAction(
 export async function toggleDraftImageSelectionAction(
   imageId: string,
   selected: boolean
-): Promise<{ success: boolean }> {
+): Promise<{ success: boolean; error?: string }> {
+  const user = await getCurrentUser();
+  if (!user || !hasImportPermission(user, "import.review")) {
+    return { success: false, error: "Sem permissão." };
+  }
+
   await db
     .update(propertyImportDraftImages)
     .set({ selected, updatedAt: new Date() })
@@ -662,17 +896,44 @@ export async function toggleDraftImageSelectionAction(
 export async function setDraftImageCoverAction(
   imageId: string,
   draftId: string
-): Promise<{ success: boolean }> {
+): Promise<{ success: boolean; error?: string }> {
+  const user = await getCurrentUser();
+  if (!user || !hasImportPermission(user, "import.review")) {
+    return { success: false, error: "Sem permissão." };
+  }
+
   // Desmarcar outras capas
   await db
     .update(propertyImportDraftImages)
     .set({ isCover: false, updatedAt: new Date() })
     .where(eq(propertyImportDraftImages.draftId, draftId));
 
-  // Marcar a nova capa
+  // Marcar a nova capa e garantir que esteja selecionada
   await db
     .update(propertyImportDraftImages)
-    .set({ isCover: true, updatedAt: new Date() })
+    .set({ isCover: true, selected: true, updatedAt: new Date() })
+    .where(eq(propertyImportDraftImages.id, imageId));
+
+  return { success: true };
+}
+
+export async function updateDraftImageCategoryAction(
+  imageId: string,
+  imageCategory: string
+): Promise<{ success: boolean; error?: string }> {
+  const user = await getCurrentUser();
+  if (!user || !hasImportPermission(user, "import.review")) {
+    return { success: false, error: "Sem permissão." };
+  }
+
+  const allowed = ["fachada", "area_comum", "interior", "planta", "perspectiva", "outro"];
+  if (!allowed.includes(imageCategory)) {
+    return { success: false, error: "Categoria inválida." };
+  }
+
+  await db
+    .update(propertyImportDraftImages)
+    .set({ imageCategory, updatedAt: new Date() })
     .where(eq(propertyImportDraftImages.id, imageId));
 
   return { success: true };
@@ -682,7 +943,7 @@ export async function rejectDraftAction(
   draftId: string
 ): Promise<{ success?: boolean; error?: string }> {
   const user = await getCurrentUser();
-  if (!user || (!user.isMaster && !user.permissions.includes("import.review") && user.role !== "admin")) {
+  if (!user || !hasImportPermission(user, "import.review")) {
     return { error: "Sem permissão para rejeitar rascunhos." };
   }
 
@@ -706,7 +967,7 @@ export async function approveDraftAndCreatePropertyAction(
   draftId: string
 ): Promise<{ success?: boolean; error?: string; propertyId?: string }> {
   const user = await getCurrentUser();
-  if (!user || (!user.isMaster && !user.permissions.includes("import.approve") && user.role !== "admin")) {
+  if (!user || !hasImportPermission(user, "import.approve")) {
     return { error: "Sem permissão para aprovar e cadastrar imóveis oficiais." };
   }
 
@@ -717,25 +978,35 @@ export async function approveDraftAndCreatePropertyAction(
 
   const draft = detail.draft;
 
+  if (draft.status === "importado") {
+    return { error: "Este rascunho já foi importado anteriormente." };
+  }
+
   // Validações obrigatórias do catálogo oficial
   if (!draft.title || !draft.suggestedSlug || !draft.propertyType) {
     return { error: "Título, slug e tipo de imóvel são obrigatórios para aprovação." };
   }
 
   try {
-    // 1. Garantir slug único
+    // 1. Garantir slug único consultando properties e propertySlugHistory
     let finalSlug = draft.suggestedSlug;
-    const existingSlug = await db
+    const [existingSlug] = await db
       .select({ id: properties.id })
       .from(properties)
       .where(eq(properties.slug, finalSlug))
       .limit(1);
 
-    if (existingSlug.length > 0) {
+    const [existingHistory] = await db
+      .select({ id: propertySlugHistory.id })
+      .from(propertySlugHistory)
+      .where(eq(propertySlugHistory.slug, finalSlug))
+      .limit(1);
+
+    if (existingSlug || existingHistory) {
       finalSlug = `${finalSlug}-${Math.random().toString(36).slice(2, 6)}`;
     }
 
-    // 2. Fazer o download das imagens selecionadas do Drive e upload para o Supabase Storage
+    // 2. Organizar e persistir as imagens selecionadas no bucket oficial `properties`
     const selectedImages = detail.images.filter((img) => img.selected);
     const uploadedImagePaths: Array<{ path: string; isCover: boolean; sortOrder: number }> = [];
 
@@ -744,37 +1015,76 @@ export async function approveDraftAndCreatePropertyAction(
     for (let i = 0; i < selectedImages.length; i++) {
       const img = selectedImages[i];
       try {
-        const buffer = await downloadDriveFileBuffer(img.driveFileId);
         const ext = img.originalName.split(".").pop()?.toLowerCase() || "webp";
-        const storagePath = `${finalSlug}/${Date.now()}-${i}.${ext}`;
+        const destPath = `${finalSlug}/${Date.now()}-${i}.${ext}`;
 
-        const contentType =
-          ext === "png"
-            ? "image/png"
-            : ext === "webp"
-            ? "image/webp"
-            : ext === "avif"
-            ? "image/avif"
-            : "image/jpeg";
+        if (img.storagePath) {
+          // Imagem já está no Supabase Storage (veio de Upload Direto / ZIP) -> copiar para pasta oficial do slug
+          const { error: copyError } = await supabase.storage
+            .from("properties")
+            .copy(img.storagePath, destPath);
 
-        const { error: uploadError } = await supabase.storage
-          .from("properties")
-          .upload(storagePath, buffer, {
-            contentType,
-            upsert: false,
-          });
+          if (!copyError) {
+            uploadedImagePaths.push({
+              path: destPath,
+              isCover: img.isCover,
+              sortOrder: i,
+            });
+          } else {
+            // Fallback seguro: reutiliza o path atual em staging se copy falhar
+            console.warn(`Aviso ao copiar imagem ${img.storagePath}:`, copyError.message);
+            uploadedImagePaths.push({
+              path: img.storagePath,
+              isCover: img.isCover,
+              sortOrder: i,
+            });
+          }
+        } else if (!img.driveFileId.startsWith("local:") && !img.driveFileId.startsWith("storage:")) {
+          // Imagem originada do Google Drive API
+          const buffer = await downloadDriveFileBuffer(img.driveFileId);
+          const contentType =
+            ext === "png"
+              ? "image/png"
+              : ext === "webp"
+              ? "image/webp"
+              : ext === "avif"
+              ? "image/avif"
+              : "image/jpeg";
 
-        if (!uploadError) {
-          uploadedImagePaths.push({
-            path: storagePath,
-            isCover: img.isCover || (i === 0 && uploadedImagePaths.length === 0),
-            sortOrder: i,
-          });
-        } else {
-          console.error(`Erro ao fazer upload da imagem ${img.originalName}:`, uploadError);
+          const { error: uploadError } = await supabase.storage
+            .from("properties")
+            .upload(destPath, buffer, {
+              contentType,
+              upsert: false,
+            });
+
+          if (!uploadError) {
+            uploadedImagePaths.push({
+              path: destPath,
+              isCover: img.isCover,
+              sortOrder: i,
+            });
+          } else {
+            console.error(`Erro ao fazer upload da imagem ${img.originalName}:`, uploadError);
+          }
         }
       } catch (uploadErr) {
-        console.error(`Erro ao baixar/enviar imagem ${img.originalName}:`, uploadErr);
+        console.error(`Erro ao processar imagem ${img.originalName}:`, uploadErr);
+      }
+    }
+
+    // Garantir exatamente 1 capa (regra property_images_one_cover_idx)
+    if (uploadedImagePaths.length > 0) {
+      let foundCover = false;
+      for (const item of uploadedImagePaths) {
+        if (item.isCover && !foundCover) {
+          foundCover = true;
+        } else {
+          item.isCover = false;
+        }
+      }
+      if (!foundCover) {
+        uploadedImagePaths[0].isCover = true;
       }
     }
 
