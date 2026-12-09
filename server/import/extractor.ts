@@ -120,7 +120,11 @@ export function classifyImageCategory(
  */
 export async function extractFromPdf(buffer: Buffer): Promise<Partial<ExtractedPropertyData>> {
   try {
-    const pdfParse = (await import("pdf-parse")).default;
+    // Importa o módulo interno para evitar o bug de auto-teste do index.js do pdf-parse@1.1.1 em ESM/Next.js
+    const pdfParseModule = (await import("pdf-parse/lib/pdf-parse.js")) as {
+      default?: (dataBuffer: Buffer) => Promise<{ text: string }>;
+    };
+    const pdfParse = pdfParseModule.default ?? (pdfParseModule as unknown as (dataBuffer: Buffer) => Promise<{ text: string }>);
     const textResult = await pdfParse(buffer);
     const text = textResult.text || "";
 
