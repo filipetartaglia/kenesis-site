@@ -1,5 +1,4 @@
 import * as XLSX from "xlsx";
-import { PDFParse } from "pdf-parse";
 
 export type ExtractedPropertyData = {
   title?: string;
@@ -121,10 +120,9 @@ export function classifyImageCategory(
  */
 export async function extractFromPdf(buffer: Buffer): Promise<Partial<ExtractedPropertyData>> {
   try {
-    const parser = new PDFParse({ data: buffer });
-    const textResult = await parser.getText();
+    const pdfParse = (await import("pdf-parse")).default;
+    const textResult = await pdfParse(buffer);
     const text = textResult.text || "";
-    await parser.destroy();
 
     const result: Partial<ExtractedPropertyData> = {
       features: [],
