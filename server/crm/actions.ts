@@ -49,41 +49,46 @@ export type FunnelLead = {
 export async function findLeadsForFunnel(): Promise<FunnelLead[]> {
   await requirePermission("leads.read");
 
-  const rows = await db
-    .select({
-      id: leads.id,
-      name: leads.name,
-      phone: leads.phone,
-      whatsapp: leads.whatsapp,
-      email: leads.email,
-      status: leads.status,
-      pipelineStage: leads.pipelineStage,
-      origin: leads.origin,
-      campaign: leads.campaign,
-      operationType: leads.operationType,
-      budgetMinCents: leads.budgetMinCents,
-      budgetMaxCents: leads.budgetMaxCents,
-      desiredRegion: leads.desiredRegion,
-      purposeObjective: leads.purposeObjective,
-      timeframe: leads.timeframe,
-      propertyId: leads.propertyId,
-      propertyTitle: properties.title,
-      handledBy: leads.handledBy,
-      handlerName: users.name,
-      clientId: leads.clientId,
-      lastInteractionAt: leads.lastInteractionAt,
-      nextActionAt: leads.nextActionAt,
-      nextActionNote: leads.nextActionNote,
-      lossReason: leads.lossReason,
-      notes: leads.notes,
-      createdAt: leads.createdAt,
-    })
-    .from(leads)
-    .leftJoin(properties, eq(leads.propertyId, properties.id))
-    .leftJoin(users, eq(leads.handledBy, users.id))
-    .orderBy(desc(leads.createdAt));
+  try {
+    const rows = await db
+      .select({
+        id: leads.id,
+        name: leads.name,
+        phone: leads.phone,
+        whatsapp: leads.whatsapp,
+        email: leads.email,
+        status: leads.status,
+        pipelineStage: leads.pipelineStage,
+        origin: leads.origin,
+        campaign: leads.campaign,
+        operationType: leads.operationType,
+        budgetMinCents: leads.budgetMinCents,
+        budgetMaxCents: leads.budgetMaxCents,
+        desiredRegion: leads.desiredRegion,
+        purposeObjective: leads.purposeObjective,
+        timeframe: leads.timeframe,
+        propertyId: leads.propertyId,
+        propertyTitle: properties.title,
+        handledBy: leads.handledBy,
+        handlerName: users.name,
+        clientId: leads.clientId,
+        lastInteractionAt: leads.lastInteractionAt,
+        nextActionAt: leads.nextActionAt,
+        nextActionNote: leads.nextActionNote,
+        lossReason: leads.lossReason,
+        notes: leads.notes,
+        createdAt: leads.createdAt,
+      })
+      .from(leads)
+      .leftJoin(properties, eq(leads.propertyId, properties.id))
+      .leftJoin(users, eq(leads.handledBy, users.id))
+      .orderBy(desc(leads.createdAt));
 
-  return rows as FunnelLead[];
+    return rows as FunnelLead[];
+  } catch (e) {
+    console.error("[CRM] Erro ao buscar leads do funil (verifique se a migration 0004 foi aplicada):", e);
+    return [];
+  }
 }
 
 function mapStageToLegacyStatus(
@@ -268,31 +273,36 @@ export async function getLeadTimeline(leadId: string) {
 export async function findClients(search?: string) {
   await requirePermission("leads.read");
 
-  const condition = search
-    ? or(
-        ilike(clients.name, `%${search}%`),
-        ilike(clients.email, `%${search}%`),
-        ilike(clients.phone, `%${search}%`)
-      )
-    : undefined;
+  try {
+    const condition = search
+      ? or(
+          ilike(clients.name, `%${search}%`),
+          ilike(clients.email, `%${search}%`),
+          ilike(clients.phone, `%${search}%`)
+        )
+      : undefined;
 
-  return db
-    .select({
-      id: clients.id,
-      name: clients.name,
-      email: clients.email,
-      phone: clients.phone,
-      whatsapp: clients.whatsapp,
-      origin: clients.origin,
-      assignedTo: clients.assignedTo,
-      assignedName: users.name,
-      isActive: clients.isActive,
-      createdAt: clients.createdAt,
-    })
-    .from(clients)
-    .leftJoin(users, eq(clients.assignedTo, users.id))
-    .where(condition)
-    .orderBy(desc(clients.createdAt));
+    return await db
+      .select({
+        id: clients.id,
+        name: clients.name,
+        email: clients.email,
+        phone: clients.phone,
+        whatsapp: clients.whatsapp,
+        origin: clients.origin,
+        assignedTo: clients.assignedTo,
+        assignedName: users.name,
+        isActive: clients.isActive,
+        createdAt: clients.createdAt,
+      })
+      .from(clients)
+      .leftJoin(users, eq(clients.assignedTo, users.id))
+      .where(condition)
+      .orderBy(desc(clients.createdAt));
+  } catch (e) {
+    console.error("[CRM] Erro ao buscar clientes (verifique se a migration 0004 foi aplicada):", e);
+    return [];
+  }
 }
 
 export async function createClientAction(data: {
@@ -356,31 +366,36 @@ export async function createClientAction(data: {
 export async function findVisits() {
   await requirePermission("leads.read");
 
-  return db
-    .select({
-      id: visits.id,
-      scheduledAt: visits.scheduledAt,
-      status: visits.status,
-      confirmed: visits.confirmed,
-      addressNote: visits.addressNote,
-      notes: visits.notes,
-      outcome: visits.outcome,
-      leadId: visits.leadId,
-      leadName: leads.name,
-      clientId: visits.clientId,
-      clientName: clients.name,
-      propertyId: visits.propertyId,
-      propertyTitle: properties.title,
-      brokerId: visits.brokerId,
-      brokerName: users.name,
-      createdAt: visits.createdAt,
-    })
-    .from(visits)
-    .leftJoin(leads, eq(visits.leadId, leads.id))
-    .leftJoin(clients, eq(visits.clientId, clients.id))
-    .leftJoin(properties, eq(visits.propertyId, properties.id))
-    .leftJoin(users, eq(visits.brokerId, users.id))
-    .orderBy(desc(visits.scheduledAt));
+  try {
+    return await db
+      .select({
+        id: visits.id,
+        scheduledAt: visits.scheduledAt,
+        status: visits.status,
+        confirmed: visits.confirmed,
+        addressNote: visits.addressNote,
+        notes: visits.notes,
+        outcome: visits.outcome,
+        leadId: visits.leadId,
+        leadName: leads.name,
+        clientId: visits.clientId,
+        clientName: clients.name,
+        propertyId: visits.propertyId,
+        propertyTitle: properties.title,
+        brokerId: visits.brokerId,
+        brokerName: users.name,
+        createdAt: visits.createdAt,
+      })
+      .from(visits)
+      .leftJoin(leads, eq(visits.leadId, leads.id))
+      .leftJoin(clients, eq(visits.clientId, clients.id))
+      .leftJoin(properties, eq(visits.propertyId, properties.id))
+      .leftJoin(users, eq(visits.brokerId, users.id))
+      .orderBy(desc(visits.scheduledAt));
+  } catch (e) {
+    console.error("[CRM] Erro ao buscar visitas (verifique se a migration 0004 foi aplicada):", e);
+    return [];
+  }
 }
 
 export async function createVisit(data: {
@@ -453,34 +468,39 @@ export async function updateVisitStatus(
 export async function findNegotiations() {
   await requirePermission("leads.read");
 
-  return db
-    .select({
-      id: negotiations.id,
-      status: negotiations.status,
-      listedPriceCents: negotiations.listedPriceCents,
-      proposedPriceCents: negotiations.proposedPriceCents,
-      negotiatedPriceCents: negotiations.negotiatedPriceCents,
-      commissionPercent: negotiations.commissionPercent,
-      commissionCents: negotiations.commissionCents,
-      conditions: negotiations.conditions,
-      notes: negotiations.notes,
-      closedAt: negotiations.closedAt,
-      leadId: negotiations.leadId,
-      leadName: leads.name,
-      clientId: negotiations.clientId,
-      clientName: clients.name,
-      propertyId: negotiations.propertyId,
-      propertyTitle: properties.title,
-      brokerId: negotiations.brokerId,
-      brokerName: users.name,
-      createdAt: negotiations.createdAt,
-    })
-    .from(negotiations)
-    .leftJoin(leads, eq(negotiations.leadId, leads.id))
-    .leftJoin(clients, eq(negotiations.clientId, clients.id))
-    .leftJoin(properties, eq(negotiations.propertyId, properties.id))
-    .leftJoin(users, eq(negotiations.brokerId, users.id))
-    .orderBy(desc(negotiations.createdAt));
+  try {
+    return await db
+      .select({
+        id: negotiations.id,
+        status: negotiations.status,
+        listedPriceCents: negotiations.listedPriceCents,
+        proposedPriceCents: negotiations.proposedPriceCents,
+        negotiatedPriceCents: negotiations.negotiatedPriceCents,
+        commissionPercent: negotiations.commissionPercent,
+        commissionCents: negotiations.commissionCents,
+        conditions: negotiations.conditions,
+        notes: negotiations.notes,
+        closedAt: negotiations.closedAt,
+        leadId: negotiations.leadId,
+        leadName: leads.name,
+        clientId: negotiations.clientId,
+        clientName: clients.name,
+        propertyId: negotiations.propertyId,
+        propertyTitle: properties.title,
+        brokerId: negotiations.brokerId,
+        brokerName: users.name,
+        createdAt: negotiations.createdAt,
+      })
+      .from(negotiations)
+      .leftJoin(leads, eq(negotiations.leadId, leads.id))
+      .leftJoin(clients, eq(negotiations.clientId, clients.id))
+      .leftJoin(properties, eq(negotiations.propertyId, properties.id))
+      .leftJoin(users, eq(negotiations.brokerId, users.id))
+      .orderBy(desc(negotiations.createdAt));
+  } catch (e) {
+    console.error("[CRM] Erro ao buscar negociações (verifique se a migration 0004 foi aplicada):", e);
+    return [];
+  }
 }
 
 export async function createNegotiation(data: {
@@ -555,32 +575,37 @@ export async function updateNegotiationStatus(
 export async function findActivities(onlyMine = false) {
   const user = await requireAuth();
 
-  const condition = onlyMine ? eq(crmActivities.assignedTo, user.id) : undefined;
+  try {
+    const condition = onlyMine ? eq(crmActivities.assignedTo, user.id) : undefined;
 
-  return db
-    .select({
-      id: crmActivities.id,
-      title: crmActivities.title,
-      description: crmActivities.description,
-      type: crmActivities.type,
-      priority: crmActivities.priority,
-      status: crmActivities.status,
-      dueAt: crmActivities.dueAt,
-      completedAt: crmActivities.completedAt,
-      assignedTo: crmActivities.assignedTo,
-      assignedName: users.name,
-      leadId: crmActivities.leadId,
-      leadName: leads.name,
-      propertyId: crmActivities.propertyId,
-      propertyTitle: properties.title,
-      createdAt: crmActivities.createdAt,
-    })
-    .from(crmActivities)
-    .leftJoin(users, eq(crmActivities.assignedTo, users.id))
-    .leftJoin(leads, eq(crmActivities.leadId, leads.id))
-    .leftJoin(properties, eq(crmActivities.propertyId, properties.id))
-    .where(condition)
-    .orderBy(sql`${crmActivities.dueAt} ASC NULLS LAST`, desc(crmActivities.createdAt));
+    return await db
+      .select({
+        id: crmActivities.id,
+        title: crmActivities.title,
+        description: crmActivities.description,
+        type: crmActivities.type,
+        priority: crmActivities.priority,
+        status: crmActivities.status,
+        dueAt: crmActivities.dueAt,
+        completedAt: crmActivities.completedAt,
+        assignedTo: crmActivities.assignedTo,
+        assignedName: users.name,
+        leadId: crmActivities.leadId,
+        leadName: leads.name,
+        propertyId: crmActivities.propertyId,
+        propertyTitle: properties.title,
+        createdAt: crmActivities.createdAt,
+      })
+      .from(crmActivities)
+      .leftJoin(users, eq(crmActivities.assignedTo, users.id))
+      .leftJoin(leads, eq(crmActivities.leadId, leads.id))
+      .leftJoin(properties, eq(crmActivities.propertyId, properties.id))
+      .where(condition)
+      .orderBy(sql`${crmActivities.dueAt} ASC NULLS LAST`, desc(crmActivities.createdAt));
+  } catch (e) {
+    console.error("[CRM] Erro ao buscar atividades (verifique se a migration 0004 foi aplicada):", e);
+    return [];
+  }
 }
 
 export async function createActivity(data: {

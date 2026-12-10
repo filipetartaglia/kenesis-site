@@ -16,7 +16,11 @@ import {
   CalendarDays,
   Contact2,
   MapPin,
-  Handshake
+  Handshake,
+  Building2,
+  ClipboardCheck,
+  KeyRound,
+  Briefcase
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
@@ -33,6 +37,10 @@ const getNavItems = (user: AdminUserDetail) => [
   { label: "Visitas", href: "/admin/visitas", icon: MapPin, show: user.isMaster || user.permissions.includes('leads.read') },
   { label: "Negociações", href: "/admin/negociacoes", icon: Handshake, show: user.isMaster || user.permissions.includes('leads.read') },
   { label: "Imóveis", href: "/admin/imoveis", icon: Home, show: user.isMaster || user.permissions.includes('properties.read') },
+  { label: "Empreendimentos", href: "/admin/empreendimentos", icon: Building2, show: user.isMaster || user.permissions.includes('properties.read') },
+  { label: "Captações", href: "/admin/captacoes", icon: ClipboardCheck, show: user.isMaster || user.permissions.includes('properties.read') },
+  { label: "Proprietários", href: "/admin/proprietarios", icon: KeyRound, show: user.isMaster || user.permissions.includes('properties.read') },
+  { label: "Parceiros", href: "/admin/parceiros", icon: Briefcase, show: user.isMaster || user.permissions.includes('properties.read') },
   { label: "Kenesis Import", href: "/admin/import", icon: FolderDown, show: user.isMaster || user.permissions.includes('import.read') },
   { label: "Usuários", href: "/admin/usuarios", icon: UserSquare2, show: user.isMaster || user.permissions.includes('users.read') },
   { label: "Depoimentos", href: "/admin/depoimentos", icon: MessageSquareQuote, show: user.isMaster || user.permissions.includes('testimonials.read') },

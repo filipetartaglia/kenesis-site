@@ -197,6 +197,15 @@ export const properties = pgTable(
     createdBy: uuid("created_by").references(() => users.id),
     publishedAt: timestamp("published_at", { withTimezone: true }),
 
+    // --- Evolução Portfólio (Fase 2) ---
+    ownerId: uuid("owner_id"),
+    capturerId: uuid("capturer_id").references(() => users.id),
+    developmentId: uuid("development_id"),
+    commercialStatus: text("commercial_status").notNull().default("disponivel"),
+    exclusivity: boolean("exclusivity").notNull().default(false),
+    agreedCommissionPercent: numeric("agreed_commission_percent", { precision: 5, scale: 2 }),
+    internalNotes: text("internal_notes"),
+
     ...timestamps,
   },
   (t) => [
@@ -664,4 +673,66 @@ export const crmActivities = pgTable(
     index("crm_activities_due_idx").on(t.dueAt),
   ]
 );
+
+// ---------------------------------------------------------------- PORTFÓLIO & PARCEIROS (FASE 2)
+
+/** Cadastro centralizado de proprietários */
+export const owners = pgTable("owners", {
+  id: primaryId(),
+  name: text("name").notNull(),
+  phone: text("phone"),
+  email: text("email"),
+  cpfCnpj: text("cpf_cnpj"),
+  address: text("address"),
+  commercialConditions: text("commercial_conditions"),
+  notes: text("notes"),
+  isActive: boolean("is_active").notNull().default(true),
+  ...timestamps,
+});
+
+/** Parceiros (corretores externos, imobiliárias, indicadores, incorporadoras, etc.) */
+export const partners = pgTable("partners", {
+  id: primaryId(),
+  name: text("name").notNull(),
+  type: text("type").notNull().default("corretor"), // corretor | imobiliaria | indicador | captador | incorporadora | gerente_comercial | prestador_servico
+  phone: text("phone"),
+  email: text("email"),
+  company: text("company"),
+  internalOwnerId: uuid("internal_owner_id").references(() => users.id),
+  partnershipConditions: text("partnership_conditions"),
+  notes: text("notes"),
+  isActive: boolean("is_active").notNull().default(true),
+  ...timestamps,
+});
+
+/** Empreendimentos imobiliários */
+export const developments = pgTable("developments", {
+  id: primaryId(),
+  name: text("name").notNull(),
+  developer: text("developer"),
+  builder: text("builder"),
+  location: text("location"),
+  description: text("description"),
+  features: text("features").array(),
+  deliveryEstimate: date("delivery_estimate"),
+  status: text("status").notNull().default("lancamento"), // lancamento | em_obras | pronto | esgotado
+  commercialContacts: text("commercial_contacts"),
+  notes: text("notes"),
+  ...timestamps,
+});
+
+/** Fluxo de captação de imóveis */
+export const propertyCaptures = pgTable("property_captures", {
+  id: primaryId(),
+  propertyId: uuid("property_id").references(() => properties.id, { onDelete: "set null" }),
+  ownerId: uuid("owner_id").references(() => owners.id, { onDelete: "set null" }),
+  capturerId: uuid("capturer_id").references(() => users.id),
+  partnerId: uuid("partner_id").references(() => partners.id, { onDelete: "set null" }),
+  title: text("title").notNull(),
+  address: text("address"),
+  stage: text("stage").notNull().default("oportunidade_identificada"),
+  pendencies: text("pendencies"),
+  notes: text("notes"),
+  ...timestamps,
+});
 
