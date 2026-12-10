@@ -2,13 +2,13 @@
 
 import { useState, useTransition } from "react";
 import {
-  CAPTURE_STAGES,
   createCapture,
   createDevelopment,
   createOwner,
   createPartner,
   updateCaptureStage,
 } from "@/server/portfolio/actions";
+import { CAPTURE_STAGES } from "@/server/portfolio/constants";
 import { Plus } from "lucide-react";
 
 export function OwnersView({ initialOwners }: { initialOwners: any[] }) {
