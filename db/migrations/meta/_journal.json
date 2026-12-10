@@ -29,6 +29,13 @@
       "when": 1796074393950,
       "tag": "0003_cynical_leo",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1796913498753,
+      "tag": "0004_clammy_earthquake",
+      "breakpoints": true
     }
   ]
 }

@@ -311,6 +311,24 @@ export const leads = pgTable(
     handledBy: uuid("handled_by").references(() => users.id),
     handledAt: timestamp("handled_at", { withTimezone: true }),
 
+    // --- Evolução CRM (Fase 1) ---
+    pipelineStage: text("pipeline_stage").notNull().default("novo_lead"),
+    clientId: uuid("client_id"),
+    whatsapp: text("whatsapp"),
+    origin: text("origin"),
+    campaign: text("campaign"),
+    operationType: text("operation_type"), // venda | locacao | ambos
+    budgetMinCents: bigint("budget_min_cents", { mode: "number" }),
+    budgetMaxCents: bigint("budget_max_cents", { mode: "number" }),
+    desiredRegion: text("desired_region"),
+    purposeObjective: text("purpose_objective"), // moradia | investimento | comercial
+    timeframe: text("timeframe"),
+    lastInteractionAt: timestamp("last_interaction_at", { withTimezone: true }),
+    nextActionAt: timestamp("next_action_at", { withTimezone: true }),
+    nextActionNote: text("next_action_note"),
+    lossReason: text("loss_reason"),
+    notes: text("notes"),
+
     ...timestamps,
   },
   (t) => [
@@ -489,6 +507,161 @@ export const propertyImportDraftImages = pgTable(
   },
   (t) => [
     index("import_draft_images_draft_idx").on(t.draftId),
+  ]
+);
+
+// ---------------------------------------------------------------- CRM & OPERAÇÃO COMERCIAL (FASE 1)
+
+export const visitStatus = pgEnum("visit_status", [
+  "solicitada",
+  "agendada",
+  "confirmada",
+  "realizada",
+  "cancelada",
+  "nao_compareceu",
+]);
+
+export const negotiationStatus = pgEnum("negotiation_status", [
+  "em_andamento",
+  "proposta_enviada",
+  "contraproposta",
+  "analise_documental",
+  "aguardando_financiamento",
+  "fechada",
+  "cancelada",
+  "perdida",
+]);
+
+export const activityStatus = pgEnum("activity_status", [
+  "pendente",
+  "em_andamento",
+  "concluida",
+  "cancelada",
+]);
+
+export const activityPriority = pgEnum("activity_priority", [
+  "baixa",
+  "media",
+  "alta",
+  "urgente",
+]);
+
+/** Cadastro central de clientes (um cliente pode ter vários leads, visitas e negociações) */
+export const clients = pgTable(
+  "clients",
+  {
+    id: primaryId(),
+    name: text("name").notNull(),
+    email: text("email"),
+    phone: text("phone"),
+    whatsapp: text("whatsapp"),
+    cpfCnpj: text("cpf_cnpj"),
+    origin: text("origin"),
+    notes: text("notes"),
+    assignedTo: uuid("assigned_to").references(() => users.id),
+    isActive: boolean("is_active").notNull().default(true),
+    ...timestamps,
+  },
+  (t) => [
+    index("clients_email_idx").on(t.email),
+    index("clients_phone_idx").on(t.phone),
+    index("clients_assigned_idx").on(t.assignedTo),
+  ]
+);
+
+/** Linha do tempo / histórico de interações do lead ou cliente */
+export const leadInteractions = pgTable(
+  "lead_interactions",
+  {
+    id: primaryId(),
+    leadId: uuid("lead_id")
+      .notNull()
+      .references(() => leads.id, { onDelete: "cascade" }),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    userId: uuid("user_id").references(() => users.id),
+    type: text("type").notNull(), // ligacao | mensagem | reuniao | visita | proposta | status | anotacao | tarefa | responsavel
+    description: text("description").notNull(),
+    metadata: text("metadata"), // JSON opcional
+    createdAt: timestamps.createdAt,
+  },
+  (t) => [
+    index("lead_interactions_lead_created_idx").on(t.leadId, t.createdAt.desc()),
+  ]
+);
+
+/** Visitas agendadas e realizadas */
+export const visits = pgTable(
+  "visits",
+  {
+    id: primaryId(),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    propertyId: uuid("property_id").references(() => properties.id, { onDelete: "set null" }),
+    brokerId: uuid("broker_id").references(() => users.id),
+    scheduledAt: timestamp("scheduled_at", { withTimezone: true }).notNull(),
+    status: visitStatus("status").notNull().default("agendada"),
+    confirmed: boolean("confirmed").notNull().default(false),
+    addressNote: text("address_note"),
+    notes: text("notes"),
+    outcome: text("outcome"),
+    ...timestamps,
+  },
+  (t) => [
+    index("visits_scheduled_idx").on(t.scheduledAt),
+    index("visits_broker_idx").on(t.brokerId),
+    index("visits_status_idx").on(t.status),
+  ]
+);
+
+/** Negociações e propostas comerciais */
+export const negotiations = pgTable(
+  "negotiations",
+  {
+    id: primaryId(),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "set null" }),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    propertyId: uuid("property_id").references(() => properties.id, { onDelete: "set null" }),
+    brokerId: uuid("broker_id").references(() => users.id),
+    status: negotiationStatus("status").notNull().default("em_andamento"),
+    listedPriceCents: bigint("listed_price_cents", { mode: "number" }),
+    proposedPriceCents: bigint("proposed_price_cents", { mode: "number" }),
+    negotiatedPriceCents: bigint("negotiated_price_cents", { mode: "number" }),
+    commissionPercent: numeric("commission_percent", { precision: 5, scale: 2 }),
+    commissionCents: bigint("commission_cents", { mode: "number" }),
+    conditions: text("conditions"),
+    notes: text("notes"),
+    closedAt: timestamp("closed_at", { withTimezone: true }),
+    ...timestamps,
+  },
+  (t) => [
+    index("negotiations_status_idx").on(t.status),
+    index("negotiations_broker_idx").on(t.brokerId),
+  ]
+);
+
+/** Tarefas, follow-ups e agenda operacional */
+export const crmActivities = pgTable(
+  "crm_activities",
+  {
+    id: primaryId(),
+    title: text("title").notNull(),
+    description: text("description"),
+    type: text("type").notNull().default("retorno_lead"), // retorno_lead | ligacao | reuniao | visita | captacao | envio_proposta | cobranca | renovacao_contrato | pendencia_documental | administrativa
+    priority: activityPriority("priority").notNull().default("media"),
+    status: activityStatus("status").notNull().default("pendente"),
+    dueAt: timestamp("due_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
+    assignedTo: uuid("assigned_to").references(() => users.id),
+    createdBy: uuid("created_by").references(() => users.id),
+    leadId: uuid("lead_id").references(() => leads.id, { onDelete: "cascade" }),
+    clientId: uuid("client_id").references(() => clients.id, { onDelete: "set null" }),
+    propertyId: uuid("property_id").references(() => properties.id, { onDelete: "set null" }),
+    negotiationId: uuid("negotiations_id").references(() => negotiations.id, { onDelete: "set null" }),
+    ...timestamps,
+  },
+  (t) => [
+    index("crm_activities_assigned_status_idx").on(t.assignedTo, t.status),
+    index("crm_activities_due_idx").on(t.dueAt),
   ]
 );
 
